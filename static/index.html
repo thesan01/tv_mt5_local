@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TradingView Style Local Chart</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <div class="tv-app">
+    <header class="tv-topbar">
+      <div class="tv-topbar-left">
+        <div class="tv-symbol-box">
+          <span class="tv-search-icon">🔍</span>
+          <select id="symbolSelect" title="Chọn bất kỳ mã nào từ MT5"></select>
+        </div>
+        <div class="tv-divider"></div>
+        <div class="tv-tf-list" id="tfGroup">
+          <button type="button" data-tf="M1">1m</button>
+          <button type="button" data-tf="M5" class="active">5m</button>
+          <button type="button" data-tf="M15">15m</button>
+          <button type="button" data-tf="H1">1h</button>
+          <button type="button" data-tf="H4">4h</button>
+          <button type="button" data-tf="D1">1D</button>
+        </div>
+        <div class="tv-divider"></div>
+        <button type="button" class="tv-reset-btn" id="resetViewBtn" title="Căn lại biểu đồ">Reset View</button>
+      </div>
+
+      <div class="tv-topbar-right">
+        <span id="statusBadge" class="tv-status">Connecting...</span>
+      </div>
+    </header>
+
+    <div class="tv-workspace">
+      <aside class="tv-left-toolbar">
+        <button type="button" class="tv-tool active" data-tool="cursor" title="Con trỏ">↖</button>
+        <button type="button" class="tv-tool" data-tool="line" title="Vẽ Line">／</button>
+        <button type="button" class="tv-tool" data-tool="box" title="Vẽ Box">▭</button>
+        <button type="button" class="tv-tool" id="alertLineBtn" title="Vẽ đường báo giá">🔔</button>
+        <div class="tv-tool-sep"></div>
+        <button type="button" class="tv-tool tv-tool-danger" id="clearDrawingsBtn" title="Xóa tất cả nét vẽ">🗑</button>
+      </aside>
+
+      <main class="tv-chart-stage">
+        <div class="tv-legend" id="chartLegend">
+          <div class="tv-legend-title">
+            <span id="legendSymbol">--</span>
+            <span class="tv-legend-dot">•</span>
+            <span id="legendTf">5m</span>
+            <span class="tv-legend-live">●</span>
+            <span id="candleTimer" class="tv-candle-timer">--:--</span>
+          </div>
+          <div class="tv-legend-ohlc" id="legendOhlc">
+            O: --   H: --   L: --   C: --
+          </div>
+        </div>
+
+        <div id="chart"></div>
+        <canvas id="drawCanvas"></canvas>
+      </main>
+
+      <aside class="tv-watchlist">
+        <div class="tv-watchlist-head">
+          <span>Watchlist</span>
+          <span id="symbolCount" class="tv-wl-count">0</span>
+        </div>
+        <div class="tv-watchlist-add">
+          <input
+            type="text"
+            id="watchlistInput"
+            list="mt5SymbolDatalist"
+            placeholder="+ Thêm cặp thích (VD: XAUUSD)..."
+            autocomplete="off"
+          />
+          <datalist id="mt5SymbolDatalist"></datalist>
+          <button type="button" id="addWatchlistBtn" title="Thêm vào Watchlist">+</button>
+        </div>
+        <div id="watchlistItems" class="tv-watchlist-body"></div>
+      </aside>
+    </div>
+  </div>
+
+<script src="/static/drawing_storage.js"></script>
+<script src="/static/line_note_store.js"></script>
+<script src="/static/line_tool.js"></script>
+<!-- 1. Các module phụ của Box Tool (nạp trước box_tool.js) -->
+<script src="/static/box_coords.js"></script>
+<script src="/static/box_geometry.js"></script>
+<script src="/static/box_menu_draw.js"></script>
+
+
+<script src="/static/box_tool.js"></script>
+<script src="/static/drawing.js"></script>
+<script src="/static/context_menu.js"></script>
+<script src="/static/time_session.js"></script>
+<script src="/static/history_loader.js"></script>
+<script src="/static/watchlist_ws.js"></script>
+<script src="/static/replay.js"></script>
+<script src="/static/chart_controls.js"></script>
+<script src="/static/line_alert_mini.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/floating_toolbar.js"></script>
+
+</body>
+</html>
