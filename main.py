@@ -48,6 +48,7 @@ def connect_mt5() -> bool:
         print("Loi ket noi MT5:", mt5.last_error(), flush=True)
         return False
 
+    time.sleep(0.5)
     acc = mt5.account_info()
     if acc:
         print(
@@ -76,33 +77,71 @@ def timeframe_from_str(tf: str):
     return mapping.get(tf.upper(), mt5.TIMEFRAME_M5)
 
 
+def expected_bars_for_days(tf: str, days: int) -> int:
+    # Tính khoảng số nến ước lượng (trừ bớt cuối tuần ~70% thời gian giao dịch)
+    tf_upper = tf.upper()
+    bars_per_day = {
+        "M1": 1440,
+        "M5": 288,
+        "M15": 96,
+        "H1": 24,
+        "H4": 6,
+        "D1": 1,
+    }.get(tf_upper, 288)
+    rough = int(bars_per_day * max(1, days) * 0.65)
+    return max(100, min(rough, 30000))
+
+
 def fetch_history_sync(
     symbol: str, tf: str, days: int = 14, count: int = 14400
 ) -> list[dict[str, Any]]:
+    sym = str(symbol or "XAUUSD").upper().strip()
+    tf_upper = str(tf or "M5").upper().strip()
     safe_days = max(1, min(int(days or 14), 90))
     safe_count = max(50, min(int(count or 14400), 50000))
-    cache_key = (symbol.upper(), tf.upper(), safe_days, safe_count)
+    cache_key = (sym, tf_upper, safe_days, safe_count)
     now = time.monotonic()
 
     cached = HISTORY_CACHE.get(cache_key)
-    if cached and (now - cached[0]) <= HISTORY_CACHE_TTL:
+    if cached and (now - cached[0]) <= HISTORY_CACHE_TTL and len(cached[1]) > 0:
         return cached[1]
 
     if not ensure_mt5():
         return cached[1] if cached else []
 
-    mt5.symbol_select(symbol, True)
-    tf_const = timeframe_from_str(tf)
+    sym_info = mt5.symbol_info(sym)
+    was_visible = bool(sym_info and sym_info.visible)
+    mt5.symbol_select(sym, True)
+    if not was_visible:
+        time.sleep(0.5)
 
-    end_dt = datetime.now(timezone.utc) + timedelta(days=1)
-    start_dt = datetime.now(timezone.utc) - timedelta(days=safe_days)
-    rates = mt5.copy_rates_range(symbol, tf_const, start_dt, end_dt)
+    tf_const = timeframe_from_str(tf_upper)
+    min_desired = min(expected_bars_for_days(tf_upper, safe_days), safe_count)
+    best_rates = None
+    best_len = 0
 
-    if rates is None or len(rates) == 0:
-        fallback_count = safe_count if tf.upper() == "M1" else min(safe_count, 5000)
-        rates = mt5.copy_rates_from_pos(symbol, tf_const, 0, fallback_count)
+    for _ in range(8):
+        end_dt = datetime.now(timezone.utc) + timedelta(days=1)
+        start_dt = datetime.now(timezone.utc) - timedelta(days=safe_days)
+        rates = mt5.copy_rates_range(sym, tf_const, start_dt, end_dt)
 
-    if rates is None:
+        if rates is None or len(rates) < min_desired:
+            pos_count = max(min_desired, min(safe_count, 10000))
+            rates_pos = mt5.copy_rates_from_pos(sym, tf_const, 0, pos_count)
+            if rates_pos is not None and (rates is None or len(rates_pos) > len(rates)):
+                rates = rates_pos
+
+        cur_len = len(rates) if rates is not None else 0
+        if cur_len > best_len:
+            best_len = cur_len
+            best_rates = rates
+
+        if best_len >= min_desired and best_len > 0:
+            break
+
+        time.sleep(0.4)
+
+    if best_rates is None or best_len == 0:
         return cached[1] if cached else []
 
     candles = [
@@ -113,10 +152,21 @@ def fetch_history_sync(
             "low": float(r["low"]),
             "close": float(r["close"]),
         }
-        for r in rates
+        for r in best_rates
     ]
+    candles.sort(key=lambda x: x["time"])
+
+    # Nếu trước đó có cache nhiều nến hơn hẳn và lần này bị ít hơn bất thường thì giữ bản nhiều nến hơn
+    if cached and len(cached[1]) > len(candles) * 1.5 and (now - cached[0]) <= 30.0:
+        return cached[1]
+
     HISTORY_CACHE[cache_key] = (now, candles)
     return candles
+
+
+@app.on_event("startup")
+def on_startup():
+    connect_mt5()
 
 
 @app.get("/")
@@ -225,15 +275,16 @@ def write_watchlist(payload: dict = Body(default={})):
 @app.websocket("/ws/{symbol}/{tf}")
 async def websocket_endpoint(websocket: WebSocket, symbol: str, tf: str):
     await websocket.accept()
+    sym = str(symbol or "XAUUSD").strip()
     tf_const = timeframe_from_str(tf)
     last_sent_key = None
     last_mt5_check = 0.0
     mt5_ready = False
 
     def poll_mt5():
-        mt5.symbol_select(symbol, True)
-        tick = mt5.symbol_info_tick(symbol)
-        rates = mt5.copy_rates_from_pos(symbol, tf_const, 0, 2)
+        mt5.symbol_select(sym, True)
+        tick = mt5.symbol_info_tick(sym)
+        rates = mt5.copy_rates_from_pos(sym, tf_const, 0, 2)
         return tick, rates
 
     try:
@@ -258,7 +309,7 @@ async def websocket_endpoint(websocket: WebSocket, symbol: str, tf: str):
                         if current_key != last_sent_key:
                             last_sent_key = current_key
                             payload = {
-                                "symbol": symbol,
+                                "symbol": sym,
                                 "price": float(tick.bid),
                                 "bid": float(tick.bid),
                                 "ask": float(tick.ask),
@@ -276,11 +327,8 @@ async def websocket_endpoint(websocket: WebSocket, symbol: str, tf: str):
                 raise
             except Exception as exc:
                 mt5_ready = False
-                print(f"WS loop warning ({symbol} {tf}): {exc}", flush=True)
+                print(f"WS loop warning ({sym} {tf}): {exc}", flush=True)
 
             await asyncio.sleep(0.25)
     except WebSocketDisconnect:
         pass
-
-
-connect_mt5()

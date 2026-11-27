@@ -1,3 +1,4 @@
+
 (function () {
   const TF_LABELS = {
     M1: "1m",
@@ -282,60 +283,101 @@
       burstDrawingRender();
     }
 
+    // Ghi nhớ cây nến ở chính giữa màn hình trước khi đổi timeframe.
     function captureViewAnchor(candlesList) {
       const list =
-        Array.isArray(candlesList) && candlesList.length > 0 ? candlesList : currentCandles();
-      if (!hasInitialView || list.length === 0) return null;
-      const range = chart.timeScale().getVisibleLogicalRange();
-      if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return null;
+        Array.isArray(candlesList) && candlesList.length > 0
+          ? candlesList
+          : currentCandles();
 
-      const span = Math.max(5, range.to - range.from);
-      const isNearRightEdge = range.to >= list.length - 3;
-      const targetIdx = isNearRightEdge
-        ? list.length - 1
-        : Math.max(0, Math.min(list.length - 1, Math.round((range.from + range.to) / 2)));
+      if (!hasInitialView || list.length === 0) return null;
+
+      const range = chart.timeScale().getVisibleLogicalRange();
+
+      if (
+        !range ||
+        !Number.isFinite(range.from) ||
+        !Number.isFinite(range.to)
+      ) {
+        return null;
+      }
+
+      const centerLogical = (range.from + range.to) / 2;
+      const leftIdx = Math.max(
+        0,
+        Math.min(list.length - 1, Math.floor(centerLogical))
+      );
+      const rightIdx = Math.max(
+        0,
+        Math.min(list.length - 1, Math.ceil(centerLogical))
+      );
+
+      const fraction = centerLogical - Math.floor(centerLogical);
+
+      const anchorTime =
+        Number(list[leftIdx].time) * (1 - fraction) +
+        Number(list[rightIdx].time) * fraction;
 
       return {
-        anchorTime: Number(list[targetIdx].time),
-        span,
-        isNearRightEdge,
+        anchorTime,
+        span: Math.max(5, range.to - range.from),
+        centerRatio: 0.5,
       };
     }
 
     function findClosestCandleIndexByTime(candles, targetTime) {
       if (!Array.isArray(candles) || candles.length === 0) return 0;
+
       let lo = 0;
       let hi = candles.length - 1;
+
       while (lo < hi) {
         const mid = (lo + hi) >> 1;
+
         if (Number(candles[mid].time) < targetTime) {
           lo = mid + 1;
         } else {
           hi = mid;
         }
       }
+
       if (lo > 0) {
         const prevDiff = Math.abs(Number(candles[lo - 1].time) - targetTime);
         const currDiff = Math.abs(Number(candles[lo].time) - targetTime);
+
         if (prevDiff < currDiff) return lo - 1;
       }
+
       return lo;
     }
 
     function applyLogicalRangeSafe(fromVal, toVal) {
       suppressAutoExpand = true;
-      chart.timeScale().setVisibleLogicalRange({ from: fromVal, to: toVal });
+
+      chart.timeScale().setVisibleLogicalRange({
+        from: fromVal,
+        to: toVal,
+      });
+
       requestAnimationFrame(() => {
-        chart.timeScale().setVisibleLogicalRange({ from: fromVal, to: toVal });
+        chart.timeScale().setVisibleLogicalRange({
+          from: fromVal,
+          to: toVal,
+        });
+
         setTimeout(() => {
           suppressAutoExpand = false;
         }, 120);
       });
     }
 
+    // Khôi phục đúng vị trí trung tâm sau khi đổi timeframe.
     function restoreViewByAnchor(anchor, prevRange, prevCount, nextCandles) {
       chart.priceScale("right").applyOptions({ autoScale: true });
-      const nextCount = Array.isArray(nextCandles) ? nextCandles.length : 0;
+
+      const nextCount = Array.isArray(nextCandles)
+        ? nextCandles.length
+        : 0;
 
       if (nextCount === 0) {
         applyDefaultResetView();
@@ -343,27 +385,36 @@
       }
 
       if (anchor && Number.isFinite(anchor.anchorTime)) {
-        if (anchor.isNearRightEdge) {
-          const nextTo = nextCount - 1 + DEFAULT_RIGHT_PAD;
-          const nextFrom = nextTo - anchor.span;
-          applyLogicalRangeSafe(nextFrom, nextTo);
-          burstDrawingRender();
-          return;
-        }
-        const targetIdx = findClosestCandleIndexByTime(nextCandles, anchor.anchorTime);
-        const halfSpan = anchor.span / 2;
-        const nextFrom = targetIdx - halfSpan;
-        const nextTo = targetIdx + halfSpan;
+        const targetIdx = findClosestCandleIndexByTime(
+          nextCandles,
+          anchor.anchorTime
+        );
+
+        const span = Math.max(5, anchor.span || DEFAULT_VISIBLE_BARS);
+        const centerRatio = Number.isFinite(anchor.centerRatio)
+          ? anchor.centerRatio
+          : 0.5;
+
+        const nextFrom = targetIdx - span * centerRatio;
+        const nextTo = nextFrom + span;
+
         applyLogicalRangeSafe(nextFrom, nextTo);
         burstDrawingRender();
         return;
       }
 
-      if (prevRange && Number.isFinite(prevRange.from) && Number.isFinite(prevRange.to)) {
+      if (
+        prevRange &&
+        Number.isFinite(prevRange.from) &&
+        Number.isFinite(prevRange.to)
+      ) {
         const span = Math.max(5, prevRange.to - prevRange.from);
-        const offsetFromRight = prevCount > 0 ? prevCount - prevRange.to : DEFAULT_RIGHT_PAD;
+        const offsetFromRight =
+          prevCount > 0 ? prevCount - prevRange.to : DEFAULT_RIGHT_PAD;
+
         const nextTo = nextCount - offsetFromRight;
         const nextFrom = nextTo - span;
+
         applyLogicalRangeSafe(nextFrom, nextTo);
         burstDrawingRender();
         return;
@@ -377,7 +428,9 @@
         updateLegend(lastCandle());
         return;
       }
+
       const bar = param.seriesData.get(candleSeries);
+
       if (bar && bar.open != null) {
         updateLegend(bar);
       } else {
@@ -385,22 +438,32 @@
       }
     });
 
-    chart.timeScale().subscribeVisibleTimeRangeChange(syncOverlayImmediateAndNextFrame);
+    chart.timeScale().subscribeVisibleTimeRangeChange(
+      syncOverlayImmediateAndNextFrame
+    );
+
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
       syncOverlayImmediateAndNextFrame();
+
       if (suppressAutoExpand || isReplayActive()) return;
+
       if (typeof onExpandHistory === "function") {
         onExpandHistory(range);
       }
     });
 
     const rightPriceScale =
-      typeof chart.priceScale === "function" ? chart.priceScale("right") : null;
+      typeof chart.priceScale === "function"
+        ? chart.priceScale("right")
+        : null;
+
     if (
       rightPriceScale &&
       typeof rightPriceScale.subscribeVisiblePriceRangeChange === "function"
     ) {
-      rightPriceScale.subscribeVisiblePriceRangeChange(syncOverlayImmediateAndNextFrame);
+      rightPriceScale.subscribeVisiblePriceRangeChange(
+        syncOverlayImmediateAndNextFrame
+      );
     }
 
     if (chartContainer) {
@@ -408,7 +471,11 @@
         "pointerdown",
         (e) => {
           const rectNow = chartContainer.getBoundingClientRect();
-          if (e.clientX >= rectNow.right - 85 && e.clientX <= rectNow.right) {
+
+          if (
+            e.clientX >= rectNow.right - 85 &&
+            e.clientX <= rectNow.right
+          ) {
             isDraggingRightAxis = true;
             syncOverlayImmediateAndNextFrame();
           }
@@ -440,16 +507,23 @@
 
     window.addEventListener("resize", () => {
       const r = chartContainer.getBoundingClientRect();
+
       chart.applyOptions({
         width: Math.max(300, Math.floor(r.width)),
         height: Math.max(300, Math.floor(r.height)),
       });
+
       const dl = drawingLayer();
       const ts = timeSession();
-      if (dl && typeof dl.resize === "function") dl.resize();
+
+      if (dl && typeof dl.resize === "function") {
+        dl.resize();
+      }
+
       if (ts && typeof ts.resizeSessionBreakCanvas === "function") {
         ts.resizeSessionBreakCanvas();
       }
+
       burstDrawingRender();
     });
 
@@ -463,18 +537,28 @@
       tfGroup.addEventListener("click", async (e) => {
         const btn = e.target.closest("button[data-tf]");
         if (!btn) return;
+
         const anchorBeforeSwitch = captureViewAnchor(currentCandles());
+
         const rp = barReplay();
+
         const replayCutTime =
-          rp && typeof rp.isActive === "function" && rp.isActive() ? rp.getCutTime() : null;
+          rp && typeof rp.isActive === "function" && rp.isActive()
+            ? rp.getCutTime()
+            : null;
 
         if (typeof setCurrentTf === "function") {
           setCurrentTf(btn.dataset.tf);
         }
-        tfGroup.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+
+        tfGroup.querySelectorAll("button").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+
         updateLegend(lastCandle());
         updateCandleTimer();
         burstDrawingRender();
+
         if (typeof onSwitchTf === "function") {
           await onSwitchTf(anchorBeforeSwitch, replayCutTime);
         }
@@ -486,7 +570,9 @@
         btn.addEventListener("click", () => {
           toolButtons.forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
+
           const dl = drawingLayer();
+
           if (dl && typeof dl.setTool === "function") {
             dl.setTool(btn.dataset.tool);
           }
@@ -497,6 +583,7 @@
     if (clearDrawingsBtn) {
       clearDrawingsBtn.addEventListener("click", () => {
         const dl = drawingLayer();
+
         if (dl && typeof dl.clearAll === "function") {
           dl.clearAll();
         }
@@ -505,14 +592,19 @@
 
     document.addEventListener("keydown", async (e) => {
       const activeEl = document.activeElement;
+
       if (
         activeEl &&
-        (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(activeEl.tagName) ||
-          activeEl.isContentEditable)
+        (
+          ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(activeEl.tagName) ||
+          activeEl.isContentEditable
+        )
       ) {
         return;
       }
+
       const wl = watchlistWs();
+
       if ((e.code === "Space" || e.key === " ") && wl) {
         e.preventDefault();
         await wl.cycleWatchlistChartSymbol(e.shiftKey);
@@ -534,7 +626,8 @@
       captureViewAnchor,
       applyLogicalRangeSafe,
       restoreViewByAnchor,
-      getVisibleLogicalRange: () => chart.timeScale().getVisibleLogicalRange(),
+      getVisibleLogicalRange: () =>
+        chart.timeScale().getVisibleLogicalRange(),
       hasInitialView: () => hasInitialView,
       markInitialViewDone: () => {
         hasInitialView = true;

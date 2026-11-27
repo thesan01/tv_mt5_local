@@ -23,43 +23,58 @@
     let currentIdx = 0;
     let timerId = null;
 
+    const topbar = document.querySelector(".tv-topbar");
+    const host = topbar || chartStage || document.body;
+
+    if (topbar) {
+      const pos = getComputedStyle(topbar).position;
+      if (!pos || pos === "static") {
+        topbar.style.position = "relative";
+      }
+    }
+
+    const centerWrap = document.createElement("div");
+    centerWrap.id = "tvReplayTopCenter";
+    centerWrap.style.cssText = [
+      "position:fixed",
+      "top:6px",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "display:inline-flex",
+      "align-items:center",
+      "justify-content:center",
+      "z-index:50",
+      "pointer-events:auto",
+    ].join(";");
+
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.id = "tvReplayOpenBtn";
     openBtn.textContent = "⏪ Replay";
     openBtn.title = "Bật Replay và chọn nến cắt trên chart";
     openBtn.style.cssText = [
-      "position:absolute",
-      "top:10px",
-      "left:50%",
-      "transform:translateX(-50%)",
-      "z-index:9",
       "background:#131722",
       "color:#ffffff",
       "border:1.5px solid rgba(255,255,255,0.38)",
       "border-radius:8px",
-      "padding:8px 18px",
-      "font-size:14px",
+      "padding:5px 14px",
+      "font-size:12px",
       "font-weight:700",
-      "letter-spacing:0.3px",
+      "letter-spacing:0.2px",
       "line-height:1.2",
       "cursor:pointer",
       "user-select:none",
-      "box-shadow:0 6px 18px rgba(0,0,0,0.45)",
+      "white-space:nowrap",
+      "box-shadow:0 4px 14px rgba(0,0,0,0.35)",
     ].join(";");
 
     const barEl = document.createElement("div");
     barEl.id = "tvReplayBar";
     barEl.style.cssText = [
-      "position:absolute",
-      "top:52px",
-      "left:50%",
-      "transform:translateX(-50%)",
-      "z-index:10",
       "display:none",
       "align-items:center",
       "gap:6px",
-      "padding:6px 10px",
+      "padding:4px 8px",
       "border-radius:6px",
       "background:rgba(19,23,34,0.96)",
       "color:#f3f4f6",
@@ -67,6 +82,7 @@
       "font-family:sans-serif",
       "box-shadow:0 4px 14px rgba(0,0,0,0.32)",
       "user-select:none",
+      "white-space:nowrap",
     ].join(";");
 
     const btnCss = [
@@ -74,7 +90,7 @@
       "color:#f3f4f6",
       "border:1px solid rgba(255,255,255,0.16)",
       "border-radius:4px",
-      "padding:4px 9px",
+      "padding:3px 8px",
       "cursor:pointer",
       "font-size:12px",
       "font-weight:600",
@@ -88,6 +104,7 @@
     const prevBtn = document.createElement("button");
     prevBtn.type = "button";
     prevBtn.textContent = "⏮ -1";
+    prevBtn.title = "Tua lùi 1 nến";
     prevBtn.style.cssText = btnCss;
 
     const playBtn = document.createElement("button");
@@ -134,9 +151,8 @@
       exitBtn
     );
 
-    if (chartStage) {
-      chartStage.append(openBtn, barEl);
-    }
+    centerWrap.append(openBtn, barEl);
+    host.append(centerWrap);
 
     function syncPickButtonUi() {
       pickBtn.style.background = pickingCut ? "#1d4ed8" : "#283044";
@@ -223,7 +239,7 @@
       pickingCut = false;
       clockFrozen = true;
       syncPickButtonUi();
-      barEl.style.display = "flex";
+      barEl.style.display = "inline-flex";
       openBtn.style.display = "none";
       slider.max = String(fullHistory.length);
       renderSlice(shouldFocusRight);
@@ -276,7 +292,7 @@
       currentIdx = fullHistory.length - 1;
       cutIndex = currentIdx;
       syncPickButtonUi();
-      barEl.style.display = "flex";
+      barEl.style.display = "inline-flex";
       openBtn.style.display = "none";
       slider.max = String(fullHistory.length);
       slider.value = String(fullHistory.length);
@@ -289,7 +305,7 @@
       clockFrozen = false;
       active = false;
       barEl.style.display = "none";
-      openBtn.style.display = "block";
+      openBtn.style.display = "inline-block";
       syncPickButtonUi();
       const restored = fullHistory.map((c) => ({ ...c }));
       fullHistory = [];

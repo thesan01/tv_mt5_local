@@ -6,14 +6,19 @@ window.createBoxCoords = function createBoxCoords(opts) {
   let frameTimeCache = null;
 
   function refreshCanvasRect() {
-    if (canvas) {
-      cachedRect = canvas.getBoundingClientRect();
+    if (canvas && typeof canvas.getBoundingClientRect === "function") {
+      const r = canvas.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        cachedRect = r;
+      } else {
+        cachedRect = r;
+      }
     }
     return cachedRect;
   }
 
   function getCanvasRect() {
-    if (!cachedRect || cachedRect.width === 0 || cachedRect.height === 0) {
+    if (!cachedRect || cachedRect.width <= 0 || cachedRect.height <= 0) {
       return refreshCanvasRect();
     }
     return cachedRect;
@@ -69,10 +74,12 @@ window.createBoxCoords = function createBoxCoords(opts) {
   }
 
   function xToTime(x) {
+    if (!Number.isFinite(Number(x))) return Math.round(Date.now() / 1000);
+    const numX = Number(x);
     const ts = getTimeScale();
     if (ts && typeof ts.coordinateToTime === "function") {
       try {
-        const sec = toUnixSec(ts.coordinateToTime(x));
+        const sec = toUnixSec(ts.coordinateToTime(numX));
         if (sec != null) return sec;
       } catch {}
     }
@@ -98,7 +105,7 @@ window.createBoxCoords = function createBoxCoords(opts) {
         ) {
           const dt = tLast - tPrev;
           const dx = Number(xLast) - Number(xPrev);
-          return Math.round(tLast + ((x - Number(xLast)) / dx) * dt);
+          return Math.round(tLast + ((numX - Number(xLast)) / dx) * dt);
         }
       } catch {}
     }
@@ -219,17 +226,19 @@ window.createBoxCoords = function createBoxCoords(opts) {
   }
 
   function toPoint(e) {
-    const rect = getCanvasRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const rect = refreshCanvasRect() || getCanvasRect();
+    const left = rect && Number.isFinite(rect.left) ? rect.left : 0;
+    const top = rect && Number.isFinite(rect.top) ? rect.top : 0;
+    const x = e.clientX - left;
+    const y = e.clientY - top;
     const time = xToTime(x);
     const price = safeCoordToPrice(y);
     return { x, y, time, price };
   }
 
   function isInsideCanvas(clientX, clientY) {
-    const rect = getCanvasRect();
-    if (!rect) return false;
+    const rect = refreshCanvasRect() || getCanvasRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
     return (
       clientX >= rect.left &&
       clientX <= rect.right &&

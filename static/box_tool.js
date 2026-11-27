@@ -136,6 +136,24 @@ window.createBoxTool = function createBoxTool(options) {
 
   const { hideBoxCtxMenu, drawSingleBox, drawCtrlSnapIndicator } = menuAndDraw;
 
+  function hasValidPixel(ptPx) {
+    return Boolean(ptPx && Number.isFinite(ptPx.x) && Number.isFinite(ptPx.y));
+  }
+
+  function syncCanvasAfterContextSwitch() {
+    dragState = null;
+    draftBox = null;
+    ctrlSnapPreview = null;
+    refreshCanvasRect();
+    if (canvas && activeTool === "cursor") {
+      canvas.classList.remove("drawing-active");
+      canvas.style.pointerEvents = "none";
+      canvas.style.cursor = "";
+      canvas.style.zIndex = "4";
+    }
+    setLocked(false);
+  }
+
   function applyDrawingModeState(enabled) {
     if (!canvas) return;
     if (enabled) {
@@ -157,13 +175,10 @@ window.createBoxTool = function createBoxTool(options) {
 
   function reloadSymbol(sym) {
     hideBoxCtxMenu();
-    refreshCanvasRect();
     const nextSym = normalizeSym(sym != null ? sym : getSymbol ? getSymbol() : "DEFAULT");
     const symChanged = nextSym !== currentSym;
     currentSym = nextSym;
-    dragState = null;
-    draftBox = null;
-    ctrlSnapPreview = null;
+
     if (symChanged) {
       selectedIdx = -1;
       boxes = loadBoxList(currentSym);
@@ -171,7 +186,10 @@ window.createBoxTool = function createBoxTool(options) {
       selectedIdx = -1;
     }
 
-    applyDrawingModeState(isBoxToolName(activeTool));
+    syncCanvasAfterContextSwitch();
+    if (isBoxToolName(activeTool)) {
+      applyDrawingModeState(true);
+    }
     requestRender();
   }
 
@@ -208,11 +226,17 @@ window.createBoxTool = function createBoxTool(options) {
 
   function beginBoxInteraction(idx, rawPt, useHandleOnly) {
     const target = boxes[idx];
+    if (!target || !canvas) return false;
+
     const r = getBoxRectPx(target);
-    const handle = findCornerAt(target, rawPt.x, rawPt.y) || findEdgeAt(target, rawPt.x, rawPt.y);
+    const handle = r
+      ? findCornerAt(target, rawPt.x, rawPt.y) || findEdgeAt(target, rawPt.x, rawPt.y)
+      : null;
+
     if (handle && r) {
       dragState = createResizeDragState(idx, handle, r);
       canvas.style.pointerEvents = "auto";
+      canvas.style.zIndex = "20";
       canvas.style.cursor = "nwse-resize";
       setLocked(true);
       return true;
@@ -221,19 +245,29 @@ window.createBoxTool = function createBoxTool(options) {
 
     const p1Px = toPixel(target.p1);
     const p2Px = toPixel(target.p2);
+    const valid1 = hasValidPixel(p1Px);
+    const valid2 = hasValidPixel(p2Px);
+    if (!valid1 && !valid2) {
+      return false;
+    }
+
+    const anchor1 = valid1 ? p1Px : p2Px;
+    const anchor2 = valid2 ? p2Px : p1Px;
+
     dragState = {
       mode: "move",
       index: idx,
       startX: rawPt.x,
       startY: rawPt.y,
-      startP1X: p1Px ? p1Px.x : rawPt.x,
-      startP2X: p2Px ? p2Px.x : rawPt.x,
-      origP1: { ...target.p1 },
-      origP2: { ...target.p2 },
+      startP1X: anchor1.x,
+      startP2X: anchor2.x,
+      origP1: { ...(target.p1 || {}) },
+      origP2: { ...(target.p2 || {}) },
       hasMoved: false,
       snapshotSaved: false,
     };
     canvas.style.pointerEvents = "auto";
+    canvas.style.zIndex = "20";
     canvas.style.cursor = "grabbing";
     setLocked(true);
     return true;
@@ -256,6 +290,7 @@ window.createBoxTool = function createBoxTool(options) {
         setLocked(true);
         e.preventDefault();
         e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
 
         const anchor = { time: pt.time, price: pt.price, x: pt.x, y: pt.y };
         draftBox = {
@@ -269,26 +304,34 @@ window.createBoxTool = function createBoxTool(options) {
       }
 
       if (activeTool === "cursor" && !dragState && !draftBox && boxes.length > 0) {
-        if (selectedIdx >= 0 && boxes[selectedIdx] && beginBoxInteraction(selectedIdx, rawPt, true)) {
-          e.preventDefault();
-          e.stopPropagation();
-          requestRender();
-          return;
-        }
+        const curPt = toPoint(e);
+        beginFrameCache();
+        try {
+          if (selectedIdx >= 0 && boxes[selectedIdx] && beginBoxInteraction(selectedIdx, curPt, true)) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+            requestRender();
+            return;
+          }
 
-        const idx = findBoxAt(boxes, selectedIdx, rawPt.x, rawPt.y);
-        if (idx >= 0) {
-          selectedIdx = idx;
-          beginBoxInteraction(idx, rawPt, false);
-          e.preventDefault();
-          e.stopPropagation();
-          requestRender();
-          return;
+          const idx = findBoxAt(boxes, selectedIdx, curPt.x, curPt.y);
+          if (idx >= 0) {
+            selectedIdx = idx;
+            beginBoxInteraction(idx, curPt, false);
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+            requestRender();
+            return;
+          }
+        } finally {
+          endFrameCache();
         }
 
         if (selectedIdx !== -1) {
           selectedIdx = -1;
-          canvas.style.cursor = "";
+          if (canvas) canvas.style.cursor = "";
           requestRender();
         }
       }
@@ -349,7 +392,7 @@ window.createBoxTool = function createBoxTool(options) {
 
         item.p1 = { time: xToTime(nextP1X), price: safeCoordToPrice(nextP1Y), x: nextP1X, y: nextP1Y };
         item.p2 = { time: xToTime(nextP2X), price: safeCoordToPrice(nextP2Y), x: nextP2X, y: nextP2Y };
-        canvas.style.cursor = "grabbing";
+        if (canvas) canvas.style.cursor = "grabbing";
         requestRender();
         return;
       }
@@ -366,8 +409,15 @@ window.createBoxTool = function createBoxTool(options) {
       }
 
       if (activeTool === "cursor" && boxes.length > 0 && isInsideCanvas(e.clientX, e.clientY)) {
-        const idx = findBoxAt(boxes, selectedIdx, rawPt.x, rawPt.y);
-        canvas.style.cursor = idx >= 0 ? getHoverCursorForBox(boxes[idx], rawPt.x, rawPt.y) : "";
+        beginFrameCache();
+        try {
+          const idx = findBoxAt(boxes, selectedIdx, rawPt.x, rawPt.y);
+          if (canvas) {
+            canvas.style.cursor = idx >= 0 ? getHoverCursorForBox(boxes[idx], rawPt.x, rawPt.y) : "";
+          }
+        } finally {
+          endFrameCache();
+        }
       }
     },
     true
@@ -381,9 +431,10 @@ window.createBoxTool = function createBoxTool(options) {
         persist();
       }
       dragState = null;
-      if (activeTool === "cursor") {
+      if (activeTool === "cursor" && canvas) {
         canvas.style.pointerEvents = "none";
         canvas.style.cursor = "";
+        canvas.style.zIndex = "4";
       }
       setLocked(false);
       requestRender();
